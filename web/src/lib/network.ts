@@ -1,14 +1,15 @@
 // 共起ネットワークのデータを読み込んで、点の位置を計算する。
-// ビルドのとき（サーバー側）にだけ実行される。ブラウザには、できあがった位置だけが、届く。
+// ビルドのとき（サーバー側）にだけ実行される。ブラウザにはできあがった位置だけが届く。
 
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  forceCenter,
   forceCollide,
   forceLink,
   forceManyBody,
   forceSimulation,
+  forceX,
+  forceY,
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from "d3-force";
@@ -26,8 +27,8 @@ export const WIDTH = 800;
 export const HEIGHT = 600;
 
 // 点の中心を置ける範囲の余白。
-// ラベル（キーワード名）は、点の下に、中央揃えで出るので、
-// 長いキーワードが、左右の端で切れないよう、左右の余白を広めにとっている。
+// ラベル（キーワード名）は点の下に中央揃えで出るので、
+// 長いキーワードが左右の端で切れないよう、左右の余白を広めにとっている。
 const PADDING_X = 90;
 const PADDING_Y = 40;
 
@@ -47,8 +48,8 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 // 共起のデータがある日付の一覧を、新しい順で返す。
-// データがない（フォルダがない）ときは、エラーにせず、空の配列を返す。
-// こうしておくと、共起のデータがない環境でも、ビルドが失敗しない。
+// データがない（フォルダがない）ときはエラーにせず、空の配列を返す。
+// こうしておくと共起のデータがない環境でも、ビルドが失敗しない。
 export async function listNetworkDates(): Promise<string[]> {
   try {
     const files = await fs.readdir(DATA_DIR);
@@ -64,15 +65,15 @@ export async function listNetworkDates(): Promise<string[]> {
 
 // 1日分の共起ネットワークを読み込んで、点の位置を計算して返す
 export async function getNetwork(date: string) {
-  // 日付以外の文字列が、ファイルのパスに入り込まないようにする
+  // 日付以外の文字列がファイルのパスに入り込まないようにする
   if (!DATE_RE.test(date)) throw new Error(`不正な日付です: ${date}`);
 
   // JSONを読み込む
   const raw = await fs.readFile(path.join(DATA_DIR, `${date}${SUFFIX}`), "utf-8");
   const data = JSON.parse(raw) as CoOccurrenceData;
 
-  // d3-force に渡すための、点と線のデータ。
-  // d3-force は、渡したデータに、位置の情報（x, y）を、書き込む。
+  // d3-force に渡すための点と線のデータ。
+  // d3-force は渡したデータに、位置の情報（x, y）を、書き込む。
   // 元のデータを書き換えないよう、コピーしてから渡している。
   type SimNode = NetworkNode & SimulationNodeDatum;
   const simNodes: SimNode[] = data.nodes.map((n) => ({ ...n }));
@@ -81,44 +82,56 @@ export async function getNetwork(date: string) {
     target: e.target,
   }));
 
-  // 力学モデルによる配置。点どうしに、次の力を働かせて、落ち着く位置を計算する。
   const simulation = forceSimulation<SimNode>(simNodes)
-    // 線: つながっている点どうしを、引き寄せる（目標の距離は80、引く強さは0.4）
+    // 線: つながっている点どうしを、引き寄せる
     .force(
       "link",
       forceLink<SimNode, SimulationLinkDatum<SimNode>>(simLinks)
-        .id((d) => d.keyword) // 線の source / target は、キーワード名で、点を探す
+        .id((d) => d.keyword)
         .distance(80)
         .strength(0.4),
     )
-    // 反発: すべての点どうしを、互いに、遠ざける（重なりにくくする）
+    // 反発: すべての点どうしを、互いに、遠ざける
     .force("charge", forceManyBody().strength(-250))
-    // 中心: 全体が、領域の中央に集まるようにする
-    .force("center", forceCenter(WIDTH / 2, HEIGHT / 2))
-    // 衝突: 点の円（とラベルの分の余裕）が、重ならないようにする
-    .force("collide", forceCollide<SimNode>().radius((d) => nodeRadius(d.count) + 16))
-    // 通常は、画面の中で、アニメーションしながら動く。
-    // ここでは、ビルド時に、結果の位置だけが欲しいので、自動で動かさずに止めておく。
+    // 中心に引く力: 外側の点が、領域の外へ飛び出しにくくなる。
+    // 領域は横長なので、縦（y）のほうを、少し強めに引く
+    .force("x", forceX(WIDTH / 2).strength(0.08))
+    .force("y", forceY(HEIGHT / 2).strength(0.12))
+    // 衝突: 点の円（とラベルの分の余裕）が重ならないようにする。
+    // iterations を増やすと、混み合った所でも重なりが解消されやすい
+    .force(
+      "collide",
+      forceCollide<SimNode>()
+        .radius((d) => nodeRadius(d.count) + 16)
+        .iterations(3),
+    )
     .stop();
 
-  // 300回、手動で計算を進めて、位置を落ち着かせる（d3-force の標準の回数）。
-  // d3-force の乱数は、固定の種から作られるので、同じデータなら、ほぼ同じ配置になる。
-  for (let i = 0; i < 300; i++) simulation.tick();
+  // 300回、手動で計算を進める。
+  // 1回ごとに、位置を余白の範囲に収める。こうすると端に押し込まれた点も、
+  // 次の計算で、衝突の力が、重ならないように調整し直してくれる。
+  for (let i = 0; i < 300; i++) {
+    simulation.tick();
+    for (const n of simNodes) {
+      n.x = clamp(n.x ?? WIDTH / 2, PADDING_X, WIDTH - PADDING_X);
+      n.y = clamp(n.y ?? HEIGHT / 2, PADDING_Y, HEIGHT - PADDING_Y);
+    }
+  }
 
-  // 計算された位置を、余白の範囲に収めて、半径とあわせて、点のデータにする
+  // 計算された位置を半径とあわせて、点のデータにする
   const nodes: PositionedNode[] = simNodes.map((n) => ({
     keyword: n.keyword,
     count: n.count,
-    x: clamp(n.x ?? WIDTH / 2, PADDING_X, WIDTH - PADDING_X),
-    y: clamp(n.y ?? HEIGHT / 2, PADDING_Y, HEIGHT - PADDING_Y),
+    x: n.x ?? WIDTH / 2,
+    y: n.y ?? HEIGHT / 2,
     r: nodeRadius(n.count),
   }));
 
-  // キーワード名から、点を、すぐに探せるようにしておく
+  // キーワード名から点をすぐに探せるようにしておく
   const byKeyword = new Map(nodes.map((n) => [n.keyword, n]));
 
-  // 線に、両端の点の座標を、付ける。
-  // 両端の点が見つからない線は、描けないので、除く（flatMap で、空の配列を返す）
+  // 線に両端の点の座標を付ける。
+  // 両端の点が見つからない線は描けないので除く（flatMapで空の配列を返す）
   const edges: PositionedEdge[] = data.edges.flatMap((e) => {
     const a = byKeyword.get(e.source);
     const b = byKeyword.get(e.target);
