@@ -14,6 +14,7 @@ import {
   type SimulationNodeDatum,
 } from "d3-force";
 import type { CoOccurrenceData, NetworkEdge, NetworkNode } from "@/types/network";
+import { HEIGHT, WIDTH } from "@/lib/network-layout";
 
 // JSONの置き場所と、ファイル名の形
 const DATA_DIR = path.join(process.cwd(), "src", "data");
@@ -21,10 +22,6 @@ const SUFFIX = "_cooccurrence.json";
 
 // 日付として正しい形かの確認用（2026-11-26 のような形のみ許可）
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-// 描画する領域の大きさ（SVGの座標系）。画面の幅に合わせて、拡大縮小される。
-export const WIDTH = 800;
-export const HEIGHT = 600;
 
 // 点の中心を置ける範囲の余白。
 // ラベル（キーワード名）は点の下に中央揃えで出るので、

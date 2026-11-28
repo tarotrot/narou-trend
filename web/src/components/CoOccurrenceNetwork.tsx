@@ -1,68 +1,157 @@
-// 共起ネットワークをSVGで描く部品。
-// 位置はすでに計算済みなので、受け取ったデータをそのまま描くだけ。
-// この図には、専用のJavaScriptは要らず、ビルド時に、静的なSVGになる。
+"use client";
 
-import { HEIGHT, WIDTH, type PositionedEdge, type PositionedNode } from "@/lib/network";
+// 共起ネットワークをSVGで描く部品。
+// 点に触れると、その点と関連する線を強調し、キーワードと作品数を表示する。
+import { useState, type PointerEvent } from "react";
+import { HEIGHT, WIDTH } from "@/lib/network-layout";
+import type { PositionedEdge, PositionedNode } from "@/lib/network";
 
 type Props = {
   nodes: PositionedNode[]; // 位置と半径が決まった点
   edges: PositionedEdge[]; // 両端の座標が決まった線
 };
 
+type HoveredItem =
+  | { type: "node"; keyword: string; x: number; y: number }
+  | { type: "edge"; edge: PositionedEdge; x: number; y: number };
+
+function tooltipPosition(event: PointerEvent<SVGElement>) {
+  const parent = event.currentTarget.ownerSVGElement?.parentElement?.getBoundingClientRect();
+  if (!parent) return { x: 12, y: 12 };
+  return { x: event.clientX - parent.left + 14, y: event.clientY - parent.top + 14 };
+}
+
 export default function CoOccurrenceNetwork({ nodes, edges }: Props) {
-  // 線の太さを決めるための、リフト値の最大値（線が1本もなくても、1以上になるようにしている）
+  // いま触れている点または線と、ツールチップの表示位置を記録する。
+  const [hovered, setHovered] = useState<HoveredItem | null>(null);
+  // 線の太さを決めるためのリフト値の最大値（線がなくても1以上になるようにする）。
   const maxLift = Math.max(...edges.map((e) => e.lift), 1);
+  // 触れている点と、その点につながる点を調べる。
+  const hoveredKeyword = hovered?.type === "node" ? hovered.keyword : null;
+  const hoveredEdge = hovered?.type === "edge" ? hovered.edge : null;
+  const connected = hoveredKeyword || hoveredEdge
+    ? new Set([...(hoveredKeyword ? [hoveredKeyword] : []),
+      ...(hoveredEdge ? [hoveredEdge.source, hoveredEdge.target] : []), ...edges
+      .filter((e) => hoveredKeyword && (e.source === hoveredKeyword || e.target === hoveredKeyword))
+      .flatMap((e) => [e.source, e.target])])
+    : null;
 
   return (
-    // viewBox で、描く領域の大きさを決める。w-full で、画面の幅に合わせて、拡大縮小される。
-    <svg
-      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      className="h-auto w-full"
-      role="img"
-      aria-label="キーワードの共起ネットワーク"
-    >
-      {/* 線（点より先に描いて、点の下に、重なるようにする） */}
-      <g stroke="#94a3b8" strokeOpacity={0.7}>
-        {edges.map((e) => (
-          <line
-            key={`${e.source}-${e.target}`}
-            x1={e.x1}
-            y1={e.y1}
-            x2={e.x2}
-            y2={e.y2}
-            // 線の太さは、リフト値に比例（最大の線が、約4.5px、最小でも0.5px）
-            strokeWidth={0.5 + (e.lift / maxLift) * 4}
-          >
-            {/* マウスを乗せたときに出る説明 */}
-            <title>{`${e.source} × ${e.target}\n${e.count}作品（リフト値 ${e.lift}）`}</title>
-          </line>
-        ))}
-      </g>
+    <div className="relative">
+      {/* viewBoxで描画領域を決め、w-fullで画面幅に合わせて拡大縮小する。 */}
+      <svg
+        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        className="h-auto w-full"
+        role="img"
+        aria-label="キーワードの共起ネットワーク"
+        onPointerLeave={() => setHovered(null)}
+      >
+        {/* 線は点より先に描き、点の下に重ねる。 */}
+        <g>
+          {edges.map((e) => {
+            const active = hoveredKeyword
+              ? e.source === hoveredKeyword || e.target === hoveredKeyword
+              : hoveredEdge === e;
+            const edgeKey = `${e.source}-${e.target}`;
+            return (
+              <g key={edgeKey}>
+                {/* 細い線にも触れやすいよう、透明な幅広の当たり判定を重ねる。 */}
+                <line
+                  x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2}
+                  stroke="transparent" strokeWidth={14} pointerEvents="stroke"
+                  onPointerEnter={(event) => setHovered({
+                    type: "edge", edge: e, ...tooltipPosition(event),
+                  })}
+                  aria-label={`${e.source}と${e.target}、${e.count}作品、リフト値 ${e.lift}`}
+                >
+                  <title>{`${e.source} × ${e.target}\n${e.count}作品（リフト値 ${e.lift}）`}</title>
+                </line>
+                <line
+                  x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2}
+                  stroke={active ? "#2563eb" : "#94a3b8"}
+                  strokeOpacity={hovered ? (active ? 0.95 : 0.12) : 0.7}
+                  // リフト値に応じて線を太くし、触れている点や線をさらに強調する。
+                  strokeWidth={active ? 2 + (e.lift / maxLift) * 4 : 0.5 + (e.lift / maxLift) * 4}
+                  className="pointer-events-none transition-[stroke,stroke-opacity,stroke-width] duration-100"
+                />
+              </g>
+            );
+          })}
+        </g>
 
-      {/* 点とラベル */}
-      <g>
-        {nodes.map((n) => (
-          // 点ごとに、原点を、その位置に移して描く
-          <g key={n.keyword} transform={`translate(${n.x}, ${n.y})`}>
-            <circle r={n.r} fill="#3b82f6" fillOpacity={0.85}>
-              <title>{`${n.keyword}\n${n.count}作品`}</title>
-            </circle>
-            {/* ラベルは、点の下に、中央揃えで置く。
-                白い縁取りを付けて、線と重なっても、読めるようにしている。 */}
-            <text
-              y={n.r + 12}
-              textAnchor="middle"
-              fontSize={11}
-              fill="#171717"
-              stroke="#ffffff"
-              strokeWidth={3}
-              paintOrder="stroke"
-            >
-              {n.keyword}
-            </text>
-          </g>
-        ))}
-      </g>
-    </svg>
+        {/* 点とラベルを描く。 */}
+        <g>
+          {nodes.map((n) => {
+            const active = hoveredKeyword === n.keyword;
+            const dimmed = hovered !== null && !connected?.has(n.keyword);
+            return (
+              <g
+                key={n.keyword}
+                transform={`translate(${n.x}, ${n.y})`}
+                className="cursor-pointer"
+                onPointerEnter={(event) => {
+                  setHovered({
+                    type: "node",
+                    keyword: n.keyword,
+                    ...tooltipPosition(event),
+                  });
+                }}
+                onFocus={() => setHovered({ type: "node", keyword: n.keyword, x: 12, y: 12 })}
+                tabIndex={0}
+                role="button"
+                aria-label={`${n.keyword}、${n.count}作品`}
+              >
+                {/* 触れやすいよう、見た目の円より少し大きな透明の当たり判定を置く。 */}
+                <circle r={Math.max(n.r, 12)} fill="transparent" />
+                <circle
+                  r={active ? n.r + 5 : n.r}
+                  fill={active ? "#1d4ed8" : "#3b82f6"}
+                  fillOpacity={dimmed ? 0.2 : 0.95}
+                  stroke={active ? "#1e3a8a" : "none"}
+                  strokeWidth={active ? 2 : 0}
+                  className="transition-[r,fill,fill-opacity] duration-100"
+                />
+                <text
+                  y={n.r + 12}
+                  textAnchor="middle"
+                  fontSize={active ? 14 : 11}
+                  fontWeight={active ? 700 : 400}
+                  fill={dimmed ? "#94a3b8" : "#171717"}
+                  stroke="#ffffff"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  className="pointer-events-none"
+                >
+                  {n.keyword}
+                </text>
+              </g>
+            );
+          })}
+        </g>
+      </svg>
+
+      {/* 触れている点または線の情報を、読みやすい大きさで表示する。 */}
+      {hovered && (() => {
+        const node = hovered.type === "node" ? nodes.find((n) => n.keyword === hovered.keyword) : null;
+        const edge = hovered.type === "edge" ? hovered.edge : null;
+        return (
+          <div
+            className="pointer-events-none absolute z-10 min-w-52 rounded-md border border-gray-300 bg-white px-4 py-3 text-base shadow-lg"
+            style={{ left: hovered.x, top: hovered.y }}
+            aria-live="polite"
+          >
+            {node && <>
+              <div className="font-semibold">{node.keyword}</div>
+              <div className="mt-1">作品数：{node.count}</div>
+            </>}
+            {edge && <>
+              <div className="font-semibold">{edge.source} × {edge.target}</div>
+              <div className="mt-1">共起作品数：{edge.count}</div>
+              <div>リフト値：{edge.lift}</div>
+            </>}
+          </div>
+        );
+      })()}
+    </div>
   );
 }
