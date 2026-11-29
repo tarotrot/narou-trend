@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { DailyKeywords, KeywordCount } from "@/types/keywords";
+import type { DailyKeywords, KeywordCount, KeywordCountWithChange } from "@/types/keywords";
 
 const DATA_DIR = path.join(process.cwd(), "src", "data");
 const SUFFIX = "_dailypoint.json";
@@ -24,10 +24,48 @@ export async function listDates(): Promise<string[]> {
   return (await listAllDates()).slice(0, DAILY_PAGES);
 }
 
-// 画面に出す分（上位20件）だけを返す
-export async function getTopKeywords(date: string): Promise<KeywordCount[]> {
-  if (!DATE_RE.test(date)) throw new Error(`不正な日付です: ${date}`);
+async function readKeywordCounts(date: string): Promise<KeywordCount[]> {
   const raw = await fs.readFile(path.join(DATA_DIR, `${date}${SUFFIX}`), "utf-8");
   const json = JSON.parse(raw) as DailyKeywords;
   return json.keyword_counts[RANKING_KEY].slice(0, TOP_N);
+}
+
+export async function getTopKeywordsWithChange(
+  date: string,
+): Promise<KeywordCountWithChange[]> {
+  if (!DATE_RE.test(date)) throw new Error(`不正な日付です: ${date}`);
+
+  const [current, previous] = await Promise.all([
+    readKeywordCounts(date),
+    (async () => {
+      // 指定日の前日の日付を作り、前日分の集計データを読み込む
+      const previousDate = new Date(`${date}T00:00:00Z`);
+      previousDate.setUTCDate(previousDate.getUTCDate() - 1);
+      const key = previousDate.toISOString().slice(0, 10);
+
+      // 前日データがない場合は、前日比を計算できないので null にする
+      try {
+        return await readKeywordCounts(key);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+    })(),
+  ]);
+
+  const previousCounts = new Map(
+    (previous ?? []).map(({ keyword, count }) => [keyword, count]),
+  );
+
+  return current.map(({ keyword, count }) => {
+    const previousCount = previousCounts.get(keyword);
+
+    return {
+      keyword,
+      count,
+      change: previousCount === undefined ? null : count - previousCount,
+    };
+  });
 }

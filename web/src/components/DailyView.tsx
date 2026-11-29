@@ -1,9 +1,12 @@
 import KeywordBarChart from "@/components/KeywordBarChart";
-import { getTopKeywords, listDates } from "@/lib/data";
+import { getTopKeywordsWithChange, listDates } from "@/lib/data";
 import DateCalendar from "@/components/DateCalendar";
 
 export default async function DailyView({ date }: { date: string }) {
-  const [items, dates] = await Promise.all([getTopKeywords(date), listDates()]);
+  const [items, dates] = await Promise.all([
+    getTopKeywordsWithChange(date),
+    listDates(),
+  ]);
 
   return (
     <main className="p-6">
