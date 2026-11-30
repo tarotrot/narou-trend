@@ -32,7 +32,7 @@ return (
           <XAxis dataKey="date" tickFormatter={(d: string) => d.slice(5)} />
           {/* 作品数なので整数だけ表示する */}
           <YAxis allowDecimals={false} />
-          <Tooltip />
+          <Tooltip itemSorter={(item) => (typeof item.value === "number" ? -item.value : 0)} />
           <Legend />
           {series.map((s) => (
             <Line
