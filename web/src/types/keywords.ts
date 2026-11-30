@@ -13,3 +13,10 @@ export type DailyKeywords = {
 export type KeywordCountWithChange = KeywordCount & {
   change: number | null; // 前日比の増減数。前日データがない場合は null
 };
+
+// 推移グラフの1点分。date はファイル名と同じ YYYY-MM-DD(JST)、
+// count はその日の日間ポイント上位N作品のうち、キーワードが付いた作品数
+export type TrendPoint = { date: string; count: number };
+
+// 1キーワード分の日別推移(points は古い順)
+export type KeywordTrend = { keyword: string; points: TrendPoint[] };

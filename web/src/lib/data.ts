@@ -1,10 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { DailyKeywords, KeywordCount, KeywordCountWithChange } from "@/types/keywords";
+import type {
+  DailyKeywords,
+  KeywordCount,
+  KeywordCountWithChange,
+  KeywordTrend
+} from "@/types/keywords";
 
 const DATA_DIR = path.join(process.cwd(), "src", "data");
 const SUFFIX = "_dailypoint.json";
-const RANKING_KEY = "100";
+const RANKING_KEY = "100"; // 日別ページ・ワードクラウドは上位100作品の集計を使う
+const TREND_RANKING_KEY = "500"; // 推移グラフは上位500作品の集計を使う
 const TOP_N = 20;
 const DAILY_PAGES = 30; // 日別ページとして公開する日数（新しい順）
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -76,4 +82,45 @@ export async function getTopKeywordsWithChange(
       change: previousCount === undefined ? null : count - previousCount,
     };
   });
+}
+
+// 推移グラフで選べるキーワードと、その日別推移をまとめて返す(ビルド時に1回だけ実行)
+// 対象: 表示期間中に1回でも上位20位(RANKING_KEY=100版)に入ったキーワード
+// 値: TREND_RANKING_KEY(500版)の件数。合計が多い順に並べる
+export async function getTrendKeywords(): Promise<KeywordTrend[]> {
+  const dates = (await listDates()).reverse(); // 新しい順 → 古い順
+
+  // 各日のJSONを1回ずつだけ読む
+  const days = await Promise.all(
+    dates.map(async (date) => {
+      const raw = await fs.readFile(path.join(DATA_DIR, `${date}${SUFFIX}`), "utf-8");
+      const json = JSON.parse(raw) as DailyKeywords;
+      // 500版は「キーワード → 件数」の Map にして引きやすくする
+      const trendCounts = new Map(
+        (json.keyword_counts[TREND_RANKING_KEY] ?? []).map((k) => [k.keyword, k.count]),
+      );
+      return { date, json, trendCounts };
+    }),
+  );
+
+  // 選べるキーワード: 期間中に1回でも日別ページの上位20位(100版)に入ったもの
+  const targets = new Set<string>();
+  for (const { json } of days) {
+    for (const { keyword } of json.keyword_counts[RANKING_KEY].slice(0, TOP_N)) {
+      targets.add(keyword);
+    }
+  }
+
+  const total = (points: KeywordTrend["points"]) => points.reduce((sum, p) => sum + p.count, 0);
+
+  return [...targets]
+    .map((keyword) => ({
+      keyword,
+      // その日の500版に載っていなければ0(線を途切れさせない)
+      points: days.map(({ date, trendCounts }) => ({
+        date,
+        count: trendCounts.get(keyword) ?? 0,
+      })),
+    }))
+    .sort((a, b) => total(b.points) - total(a.points));
 }

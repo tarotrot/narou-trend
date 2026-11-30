@@ -24,6 +24,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <Link href="/about" className="underline">
             このサイトについて
           </Link>
+          {" ／ "}
+          <Link href="/trend" className="underline">
+            キーワード別の人気の推移
+          </Link>
         </header>
         {children}
         <footer className="mt-auto p-6 text-xs">
