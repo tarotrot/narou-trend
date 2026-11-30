@@ -1,10 +1,13 @@
 import KeywordBarChart from "@/components/KeywordBarChart";
-import { getTopKeywordsWithChange, listDates } from "@/lib/data";
+import KeywordCloud from "@/components/KeywordCloud";
+import { getTopKeywordsWithChange, getWordCloud, listDates } from "@/lib/data";
 import DateCalendar from "@/components/DateCalendar";
 
 export default async function DailyView({ date }: { date: string }) {
-  const [items, dates] = await Promise.all([
+  // 棒グラフ用・ワードクラウド用・日付一覧を、まとめて読み込む
+  const [items, cloud, dates] = await Promise.all([
     getTopKeywordsWithChange(date),
+    getWordCloud(date),
     listDates(),
   ]);
 
@@ -15,6 +18,11 @@ export default async function DailyView({ date }: { date: string }) {
       <p className="mb-2 text-sm font-medium">グラフを表示したい日付を選択してください</p>
       <DateCalendar dates={dates} selectedDate={date} />
       <KeywordBarChart data={items} />
+
+      <section className="mt-8">
+        <h2 className="mb-2 text-base font-bold">ワードクラウド（上位約50語）</h2>
+        <KeywordCloud words={cloud} />
+      </section>
     </main>
   );
 }

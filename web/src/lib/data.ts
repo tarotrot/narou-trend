@@ -24,10 +24,18 @@ export async function listDates(): Promise<string[]> {
   return (await listAllDates()).slice(0, DAILY_PAGES);
 }
 
-async function readKeywordCounts(date: string): Promise<KeywordCount[]> {
+// limit を省略すると、これまでどおり TOP_N 件(ランキング用)を返す
+async function readKeywordCounts(date: string, limit: number = TOP_N): Promise<KeywordCount[]> {
   const raw = await fs.readFile(path.join(DATA_DIR, `${date}${SUFFIX}`), "utf-8");
   const json = JSON.parse(raw) as DailyKeywords;
-  return json.keyword_counts[RANKING_KEY].slice(0, TOP_N);
+  return json.keyword_counts[RANKING_KEY].slice(0, limit);
+}
+
+const CLOUD_WORDS = 50; // ワードクラウドに出す語数
+
+// ワードクラウド用。サーバー側で切り出した分だけを返す
+export async function getWordCloud(date: string): Promise<KeywordCount[]> {
+  return readKeywordCounts(date, CLOUD_WORDS);
 }
 
 export async function getTopKeywordsWithChange(
