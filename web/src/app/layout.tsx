@@ -21,12 +21,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             共起ネットワーク
           </Link>
           {" ／ "}
-          <Link href="/about" className="underline">
-            このサイトについて
-          </Link>
-          {" ／ "}
           <Link href="/trend" className="underline">
             キーワード別の人気の推移
+          </Link>
+          {" ／ "}
+          <Link href="/about" className="underline">
+            このサイトについて
           </Link>
         </header>
         {children}
